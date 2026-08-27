@@ -12,6 +12,7 @@ from collections import namedtuple
 
 import comtypes.client
 
+from . import mathspeak
 from . import win32util as w
 
 MAX_CHARS = 120000
@@ -135,6 +136,58 @@ class TextCapture:
             return None
         return text if text.strip() else None
 
+    # -- equations ------------------------------------------------------------
+
+    def _text_leaves(self, element):
+        """Every text leaf under `element` as (name, (left, top, width, height)).
+
+        One cached call: asking for the properties individually afterwards costs
+        a cross-process round trip each and is far slower.
+        """
+        try:
+            cache = self.uia.CreateCacheRequest()
+            cache.AddProperty(self.M.UIA_NamePropertyId)
+            cache.AddProperty(self.M.UIA_BoundingRectanglePropertyId)
+            condition = self.uia.CreatePropertyCondition(
+                self.M.UIA_ControlTypePropertyId, self.M.UIA_TextControlTypeId)
+            found = element.FindAllBuildCache(
+                self.M.TreeScope_Descendants, condition, cache)
+        except Exception:
+            return []
+
+        leaves = []
+        for index in range(found.Length):
+            try:
+                node = found.GetElement(index)
+                name = node.CachedName or ""
+                box = node.CachedBoundingRectangle
+                leaves.append(
+                    (name, (box.left, box.top,
+                            box.right - box.left, box.bottom - box.top)))
+            except Exception:
+                continue
+        return leaves
+
+    def _resolve_math(self, text, element):
+        """Rewrite equations in `text` as speakable phrases."""
+        lines = text.split("\n")
+        runs = mathspeak.find_runs(lines)
+        if not runs or element is None:
+            return text
+
+        leaves = self._text_leaves(element)
+        names = mathspeak.index_leaves(leaves)
+        # Rewrite back to front so earlier indices stay valid.
+        for start, stop in reversed(runs):
+            spoken = mathspeak.speak_run(lines[start:stop], leaves, names)
+            if spoken:
+                lines[start:stop] = [spoken]
+        return "\n".join(lines)
+
+    def _result(self, text, source, element):
+        """Package captured text, resolving any equations it contains."""
+        return Result(self._resolve_math(text, element), source, _describe(element))
+
     # -- the public entry point ----------------------------------------------
 
     def grab(self, mode=MODE_AUTO, point=None, allow_clipboard=True):
@@ -166,18 +219,18 @@ class TextCapture:
             for element, pattern in candidates:
                 text = self._selection_text(pattern)
                 if text:
-                    return Result(text, "selection", _describe(element))
+                    return self._result(text, "selection", element)
 
         if mode in (MODE_AUTO, MODE_POINT) and pattern_point is not None:
             text = self._from_point_text(pattern_point, x, y)
             if text:
-                return Result(text, "point", _describe(at_point))
+                return self._result(text, "point", at_point)
 
         if mode == MODE_DOCUMENT:
             for element, pattern in candidates:
                 text = self._document_text(pattern)
                 if text:
-                    return Result(text, "document", _describe(element))
+                    return self._result(text, "document", element)
 
         if mode in (MODE_AUTO, MODE_SELECTION) and allow_clipboard:
             # UIA came up empty; Ctrl+C still works almost everywhere.
@@ -189,7 +242,7 @@ class TextCapture:
             for element, pattern in candidates:
                 text = self._document_text(pattern)
                 if text:
-                    return Result(text, "document", _describe(element))
+                    return self._result(text, "document", element)
 
         return None
 

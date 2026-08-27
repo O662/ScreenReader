@@ -12,17 +12,30 @@ Needs Python 3.8+ on Windows. One dependency:
 
 ```
 pip install -r requirements.txt
+python install.py
 ```
 
+`install.py` adds ScreenReader to the Start menu, so pressing the Windows key and
+typing `screenreader` launches it like any other app. Add `--startup` to also
+start it when Windows does, or `--uninstall` to remove both shortcuts.
+
+Nothing is copied and no installer runs - the shortcuts point straight at this
+folder, so if you move the folder, run `python install.py` again.
+
 ## Run
+
+Press the Windows key, type **screenreader**, press Enter.
+
+Failing that, double-click **`ScreenReader.vbs`** in this folder, or run it from a
+terminal to see errors as they happen:
 
 ```
 python screenreader.py
 ```
 
-Or double-click **`ScreenReader.vbs`** to start it with no console window. To have
-it start with Windows, press `Win+R`, type `shell:startup`, and drop a shortcut to
-that `.vbs` file in the folder that opens.
+Only one copy runs at a time; launching it again just brings the existing panel to
+the front. Close the panel with the X to quit - that is also when your settings
+are saved.
 
 ## How to use it
 
@@ -49,6 +62,8 @@ These work no matter which window is in front.
 | `Ctrl+Alt+.` | Next sentence |
 | `Ctrl+Alt+-` | Slower |
 | `Ctrl+Alt+=` | Faster |
+| `Ctrl+Alt+[` | Quieter |
+| `Ctrl+Alt+]` | Louder |
 | `Ctrl+Alt+A` | Read the whole page |
 | `Ctrl+Alt+V` | Copy the highlight with Ctrl+C and read that (fallback) |
 
@@ -61,12 +76,55 @@ The slider runs from 0.33x to 3x. Changes apply immediately, mid-sentence, so yo
 can dial in the pace while it is reading. `Ctrl+Alt+=` and `Ctrl+Alt+-` do the
 same from the keyboard.
 
+### Volume
+
+The **Volume** slider sits next to Speed, and `Ctrl+Alt+]` / `Ctrl+Alt+[` move it
+in steps of 10. This is the voice's own level, independent of the Windows volume -
+if speech sounds quiet while everything else on the machine sounds normal, this
+slider is the one to check first, not the system volume.
+
 ### Voices
 
 The dropdown lists every installed voice, including the **OneCore** voices that
 Windows normally hides from older speech software - that is where *Microsoft Mark*
 comes from. Add more under Settings → Time & language → Speech → Manage voices;
 they show up next time you start the app.
+
+### Equations
+
+Rendered maths - KaTeX, MathJax or plain MathML - is exposed to the accessibility
+layer as one element per symbol, so a formula arrives as a column of single
+characters with no structure:
+
+```
+x
+2
++
+5
+x
++
+6
+```
+
+Read literally that is a list of disconnected characters, and nothing in it says
+the `2` is an exponent rather than a factor. The layout does know, though: a
+superscript is drawn smaller and higher than its neighbours, a subscript smaller
+and lower, and the two halves of a fraction sit stacked in the same column. Each
+symbol's bounding rectangle is used to recover the level, which works the same
+whichever library rendered the page.
+
+| On the page | Spoken |
+| --- | --- |
+| x² + 5x + 6 = 0 | "x squared plus 5 x plus 6 equals 0" |
+| y = Ce^{kt} | "y equals C e to the power of k t" |
+| dy/dx = 3x² | "d y over d x equals 3 x squared" |
+| y₁ + y₂ | "y sub 1 plus y sub 2" |
+
+Formulas are folded into the sentence around them, so the example above reads as
+one continuous sentence rather than stopping at each equation.
+
+Renderers also emit italic 𝑥 (`U+1D465`) rather than ASCII `x`, which speech
+engines spell out or skip; those are folded back to plain letters first.
 
 ### Options
 
@@ -110,6 +168,12 @@ trim never touches a highlight, only point and whole-page reads.
 accessibility tree once something asks for it. The app asks on every read, but a
 cold tab occasionally needs a second press.
 
+**Complicated maths flattens out.** Exponents, indices and simple fractions are
+recovered, but nested fractions, integrals with limits, matrices and radicals are
+read symbol by symbol in reading order. Where the geometry cannot be matched at
+all the formula still reads left to right - "d y d x" rather than "d y over d x" -
+which is degraded but never silent.
+
 **PDFs are hit and miss.** Browser PDF viewers expose text inconsistently. If a
 PDF will not read from the pointer, highlight the passage and use `Ctrl+Alt+V`,
 which copies and reads instead.
@@ -119,6 +183,16 @@ which copies and reads instead.
 Settings are saved to `%APPDATA%\ScreenReader\config.json` when you close the
 panel. Shortcuts can be rebound there - use names like `ctrl+shift+space`,
 `ctrl+alt+f9`, `ctrl+alt+period`. Every binding needs at least one modifier.
+
+If you installed Python from the Microsoft Store, Windows silently redirects that
+path, and the file really lives under:
+
+```
+%LOCALAPPDATA%\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\Roaming\ScreenReader\
+```
+
+Editing it through `%APPDATA%\ScreenReader\` still works - Windows maps it for
+you - but File Explorer will not show it there.
 
 ## Troubleshooting
 

@@ -17,6 +17,8 @@ DEFAULT_HOTKEYS = {
     "prev": "ctrl+alt+comma",
     "faster": "ctrl+alt+equals",
     "slower": "ctrl+alt+minus",
+    "louder": "ctrl+alt+rbracket",
+    "quieter": "ctrl+alt+lbracket",
     "clipboard": "ctrl+alt+v",
     "document": "ctrl+alt+a",
 }
@@ -31,6 +33,8 @@ HOTKEY_LABELS = [
     ("next", "Next sentence"),
     ("slower", "Slower"),
     ("faster", "Faster"),
+    ("quieter", "Quieter"),
+    ("louder", "Louder"),
     ("document", "Whole page"),
     ("clipboard", "Copy + read"),
 ]
@@ -79,6 +83,7 @@ _KEY_NAMES = {
     "space": "Space", "ctrl": "Ctrl", "alt": "Alt", "shift": "Shift",
     "win": "Win", "slash": "/", "backtick": "`", "semicolon": ";",
     "quote": "'", "enter": "Enter", "escape": "Esc",
+    "lbracket": "[", "rbracket": "]",
 }
 
 

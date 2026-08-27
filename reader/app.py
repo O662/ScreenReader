@@ -32,6 +32,12 @@ RED = "#f85149"
 
 FONT = "Segoe UI"
 
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def icon_path():
+    return os.path.join(PROJECT_ROOT, "assets", "screenreader.ico")
+
 
 class App:
     def __init__(self):
@@ -76,6 +82,10 @@ class App:
     def _build_ui(self):
         self.root = tk.Tk()
         self.root.title("ScreenReader")
+        try:
+            self.root.iconbitmap(icon_path())
+        except Exception:
+            pass  # Running without the assets folder is not worth failing over.
         self.root.configure(bg=BG)
         self.root.minsize(460, 680)
         self.root.geometry("500x945")
@@ -125,7 +135,6 @@ class App:
         # -- what is being read
         card = tk.Frame(outer, bg=PANEL, highlightbackground=EDGE,
                         highlightthickness=1)
-        card.pack(fill="both", expand=True, pady=12)
         self.preview = tk.Text(
             # width is deliberately tiny: pack(fill) sizes it, and the default of
             # 80 characters would otherwise force the whole panel wide.
@@ -140,32 +149,22 @@ class App:
 
         self.progress = tk.Label(outer, text="", bg=BG, fg=MUTED, font=(FONT, 9),
                                  anchor="w")
-        self.progress.pack(fill="x")
 
-        # -- speed
-        speed_row = tk.Frame(outer, bg=BG)
-        speed_row.pack(fill="x", pady=(12, 0))
-        tk.Label(speed_row, text="Speed", bg=BG, fg=FG,
-                 font=(FONT, 10, "bold")).pack(side="left")
-        self.speed_label = tk.Label(speed_row, text="", bg=BG, fg=ACCENT,
-                                    font=(FONT, 10, "bold"))
-        self.speed_label.pack(side="right")
+        # -- speed and volume, side by side to keep the panel short
+        sliders = tk.Frame(outer, bg=BG)
+        sliders.grid_columnconfigure(0, weight=1, uniform="slider")
+        sliders.grid_columnconfigure(1, weight=1, uniform="slider")
 
         self.rate_var = tk.IntVar(value=self.settings["rate"])
-        self.speed_scale = tk.Scale(
-            outer, from_=MIN_RATE, to=MAX_RATE, orient="horizontal",
-            variable=self.rate_var, command=self.on_speed, showvalue=False,
-            # Tk paints the slider itself in the widget background colour, so bg
-            # is the thumb: leave it at the accent or the control looks empty.
-            bg=ACCENT, fg=FG, troughcolor=PANEL, activebackground="#7fb5ff",
-            highlightthickness=0, bd=0, sliderrelief="flat", sliderlength=26,
-            width=14, length=100,
-        )
-        self.speed_scale.pack(fill="x")
+        self.speed_label, self.speed_scale = self._slider(
+            sliders, 0, "Speed", self.rate_var, MIN_RATE, MAX_RATE, self.on_speed)
+
+        self.volume_var = tk.IntVar(value=self.settings["volume"])
+        self.volume_label, self.volume_scale = self._slider(
+            sliders, 1, "Volume", self.volume_var, 0, 100, self.on_volume)
 
         # -- voice
         voice_row = tk.Frame(outer, bg=BG)
-        voice_row.pack(fill="x", pady=(10, 0))
         tk.Label(voice_row, text="Voice", bg=BG, fg=FG,
                  font=(FONT, 10, "bold")).pack(anchor="w")
 
@@ -210,7 +209,6 @@ class App:
 
         # -- options
         options = tk.Frame(outer, bg=BG)
-        options.pack(fill="x", pady=(12, 0))
         self.math_var = tk.BooleanVar(value=self.settings["speak_math"])
         self.trim_var = tk.BooleanVar(value=self.settings["trim_ui_text"])
         self.auto_var = tk.BooleanVar(value=self.settings["auto_read_selection"])
@@ -222,9 +220,19 @@ class App:
                     self.on_topmost).pack(anchor="w")
 
         self.hotkey_grid = tk.Frame(outer, bg=BG)
-        self.hotkey_grid.pack(fill="x", pady=(12, 0))
+
+        # Pack bottom-up: each fixed-height row claims its space first and the
+        # preview card absorbs whatever is left, so the shortcut list at the
+        # bottom can never be squeezed off the window.
+        self.hotkey_grid.pack(side="bottom", fill="x", pady=(12, 0))
+        options.pack(side="bottom", fill="x", pady=(12, 0))
+        voice_row.pack(side="bottom", fill="x", pady=(10, 0))
+        sliders.pack(side="bottom", fill="x", pady=(12, 0))
+        self.progress.pack(side="bottom", fill="x")
+        card.pack(fill="both", expand=True, pady=12)
 
         self.on_speed()
+        self.on_volume()
         self._set_preview("Point at a paragraph or highlight some text, "
                           "then press Read.", idle=True)
 
@@ -235,6 +243,29 @@ class App:
             w.set_no_activate(int(frame, 16) if isinstance(frame, str) else int(frame))
         except Exception:
             pass
+
+    def _slider(self, parent, column, title, variable, low, high, command):
+        """One titled slider with a live value readout, gridded into `column`."""
+        holder = tk.Frame(parent, bg=BG)
+        holder.grid(row=0, column=column, sticky="ew",
+                    padx=(0, 8) if column == 0 else (8, 0))
+        head = tk.Frame(holder, bg=BG)
+        head.pack(fill="x")
+        tk.Label(head, text=title, bg=BG, fg=FG,
+                 font=(FONT, 10, "bold")).pack(side="left")
+        value = tk.Label(head, text="", bg=BG, fg=ACCENT, font=(FONT, 10, "bold"))
+        value.pack(side="right")
+        scale = tk.Scale(
+            holder, from_=low, to=high, orient="horizontal", variable=variable,
+            command=command, showvalue=False,
+            # Tk paints the slider itself in the widget background colour, so bg
+            # is the thumb: leave it at the accent or the control looks empty.
+            bg=ACCENT, fg=FG, troughcolor=PANEL, activebackground="#7fb5ff",
+            highlightthickness=0, bd=0, sliderrelief="flat", sliderlength=26,
+            width=14, length=80,
+        )
+        scale.pack(fill="x")
+        return value, scale
 
     def _button(self, parent, text, command, primary=False, small=False):
         return tk.Button(
@@ -335,6 +366,18 @@ class App:
         self.speed_label.configure(text=f"{rate_to_speed(rate):.2f}×")
         self.settings["rate"] = rate
 
+    def on_volume(self, _event=None):
+        level = self.volume_var.get()
+        # SAPI applies this mid-sentence, like the rate.
+        self.speaker.volume = level
+        self.volume_label.configure(text=f"{level}%")
+        self.settings["volume"] = level
+
+    def nudge_volume(self, delta):
+        self.volume_var.set(max(0, min(100, self.volume_var.get() + delta)))
+        self.on_volume()
+        self._status(f"Volume {self.volume_var.get()}%", ACCENT, hold=12)
+
     def nudge_speed(self, delta):
         self.rate_var.set(max(MIN_RATE, min(MAX_RATE, self.rate_var.get() + delta)))
         self.on_speed()
@@ -388,6 +431,8 @@ class App:
             "prev": lambda: self.on_skip(-1),
             "faster": lambda: self.nudge_speed(1),
             "slower": lambda: self.nudge_speed(-1),
+            "louder": lambda: self.nudge_volume(10),
+            "quieter": lambda: self.nudge_volume(-10),
             "clipboard": self.on_read_clipboard,
             "document": self.on_read_page,
         }
@@ -558,7 +603,6 @@ class App:
         self.settings["trim_ui_text"] = self.trim_var.get()
         self.settings["auto_read_selection"] = self.auto_var.get()
         self.settings["always_on_top"] = self.top_var.get()
-        self.settings["volume"] = self.speaker.volume
         config.save(self.settings)
         try:
             self.speaker.stop()

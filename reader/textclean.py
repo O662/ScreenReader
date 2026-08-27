@@ -70,6 +70,9 @@ _MATH = {
     "¼": " one quarter ", "¾": " three quarters ",
     "°": " degrees ", "℉": " degrees Fahrenheit ", "℃": " degrees Celsius ",
     "µ": " micro ", "ℓ": " ell ", "ℏ": " h bar ",
+    # Plain ASCII operators, for maths written without a rendering library.
+    # Hyphen-minus is deliberately absent: it is a hyphen far more often.
+    "+": " plus ", "=": " equals ",
 }
 
 _MATH_TABLE = str.maketrans(_MATH)
@@ -182,8 +185,13 @@ def _join_wrapped(lines):
             continue
         if joined:
             prev = joined[-1]
-            starts_lower = line[0].islower() or line[0] in ",;:)"
-            if starts_lower and not _ENDS_SENTENCE.search(prev):
+            # A line that opens lower-case or with a digit continues the one
+            # before it - but only when that line clearly stopped mid-sentence,
+            # which a trailing comma or lower-case letter shows. The digit case
+            # matters for equations: "In particular," is followed by a rewritten
+            # formula such as "5 x plus 3" that must not become its own sentence.
+            continues = line[0].islower() or line[0].isdigit() or line[0] in ",;:)"
+            if continues and not _ENDS_SENTENCE.search(prev):
                 joined[-1] = prev + " " + line
                 continue
         joined.append(line)
@@ -224,4 +232,6 @@ def split_sentences(text, max_len=350):
     for block in re.split(r"\n{2,}", text):
         for para in _join_wrapped(block.split("\n")):
             out.extend(_split_paragraph(para, max_len))
-    return [s for s in out if s and re.search(r"[A-Za-z0-9]", s)]
+    # Keep anything with a letter, a digit, or a maths operator. Filtering on
+    # letters alone silently swallowed lone "+" and "=" lines from equations.
+    return [s for s in out if s and re.search(r"[A-Za-z0-9+=<>×÷±∫∑√]", s)]
