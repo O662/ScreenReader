@@ -119,9 +119,18 @@ whichever library rendered the page.
 | y = Ce^{kt} | "y equals C e to the power of k t" |
 | dy/dx = 3x² | "d y over d x equals 3 x squared" |
 | y₁ + y₂ | "y sub 1 plus y sub 2" |
+| f(x) = g(x) | "f of x equals g of x" |
 
 Formulas are folded into the sentence around them, so the example above reads as
 one continuous sentence rather than stopping at each equation.
+
+A renderer also writes the operators that have no glyph: `f(x)` carries a
+FUNCTION APPLICATION between the `f` and the bracket, and `5x` an INVISIBLE TIMES
+between the digit and the letter. Chromium reports the element holding one as an
+embedded object, so what arrives is an object replacement character rather than
+the operator itself. Either way it is an element of its own, and an equation is
+read across them rather than being cut in half at one - which was heard as a
+long pause in the middle of the formula.
 
 Renderers also emit italic 𝑥 (`U+1D465`) rather than ASCII `x`, which speech
 engines spell out or skip; those are folded back to plain letters first.

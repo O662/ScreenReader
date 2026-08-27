@@ -53,6 +53,30 @@ _GREEK = set("αβγδεζηθικ"
              "χψωΓΔΘΛΠΣΦ"
              "ΨΩ∂∞√∫∑∏∇")
 
+_OPEN, _CLOSE = {"(", "["}, {")", "]"}
+_PRIMES = {"'", "′", "″", "‴"}
+
+# MathML spells out the operators that have no glyph, so f(x) carries a FUNCTION
+# APPLICATION between the f and the bracket and 5x an INVISIBLE TIMES between the
+# digit and the letter. Each arrives as its own element, and unrecognised they
+# split the equation in half - which is heard as a pause in the middle of it.
+_INVISIBLE_OPS = {
+    "⁡": "of",     # function application: f(x), sin x
+    "⁢": "",       # invisible times: the 5 in 5x
+    "⁣": ",",      # invisible separator: f(x, y)
+    "⁤": "plus",   # invisible plus: the mixed number 3 1/2
+}
+
+# Zero-width characters left over from the markup, which say nothing at all.
+_ZERO_WIDTH = set("​‌‍⁠﻿­")
+
+# In practice Chromium rarely passes those characters through. It reports the
+# element holding one as an embedded object instead, and UI Automation writes the
+# object replacement character in its place - so what actually arrives between
+# the f and the bracket of f(x), or between the 2 and the x of 2x, is this. It
+# says nothing on its own: the bracket that follows is what means "of".
+OBJECT_REPLACEMENT = "￼"
+
 
 def fold_letters(text):
     """Map italic/bold maths letters onto plain ASCII: 𝑥 -> x, 𝟓 -> 5."""
@@ -87,16 +111,39 @@ def is_atom(line):
                 or stripped in _GREEK)
 
 
+def is_spacer(line):
+    """True for a line that draws nothing between two symbols.
+
+    Invisible operators, embedded objects, zero-width characters and the empty
+    spacing spans a renderer puts either side of a binary operator all land in
+    the flat text as elements of their own. None of them is a symbol, and none of
+    them ends the equation. A genuinely empty line is left out: that is a block
+    boundary.
+    """
+    return bool(line) and all(
+        ch.isspace() or ch == OBJECT_REPLACEMENT
+        or ch in _INVISIBLE_OPS or ch in _ZERO_WIDTH for ch in line)
+
+
 def find_runs(lines):
-    """Index ranges of `lines` that form an equation. Returns [(start, stop)]."""
-    runs, start = [], None
+    """Index ranges of `lines` that form an equation. Returns [(start, stop)].
+
+    A run reaches across spacers, so `5x` written as 5, INVISIBLE TIMES, x stays
+    one equation. `stop` tracks the last symbol rather than the loop, which
+    keeps a trailing spacer out of the run.
+    """
+    runs, start, stop = [], None, None
     for index, line in enumerate(lines + [""]):
-        if index < len(lines) and is_atom(line):
-            if start is None:
-                start = index
-            continue
+        if index < len(lines):
+            if is_atom(line):
+                if start is None:
+                    start = index
+                stop = index + 1
+                continue
+            if start is not None and is_spacer(line):
+                continue
         if start is not None:
-            run = lines[start:index]
+            run = [l for l in lines[start:stop] if not is_spacer(l)]
             # Needs at least two symbols, one of which is a digit or operator -
             # otherwise a pair of short prose lines would qualify.
             interesting = any(
@@ -104,8 +151,8 @@ def find_runs(lines):
                 for a in run
             )
             if len(run) >= 2 and interesting:
-                runs.append((start, index))
-            start = None
+                runs.append((start, stop))
+            start, stop = None, None
     return runs
 
 
@@ -150,18 +197,77 @@ def _spans_overlap(a, b):
     return narrower > 0 and overlap > narrower * 0.5
 
 
+def _closing_bracket(atoms, start):
+    """Index of the bracket closing the one at `start`, if it is closed at all."""
+    depth = 0
+    for index in range(start, len(atoms)):
+        atom = atoms[index].strip()
+        if atom in _OPEN:
+            depth += 1
+        elif atom in _CLOSE:
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _is_argument(atoms):
+    """True when what is between the brackets is a plain argument list.
+
+    f(x) and f(x, y) are safe to read as an application. f(x + 1) keeps its
+    brackets: "f of x plus 1" would not say where the function stops.
+    """
+    inner = [fold_letters(a.strip()) for a in atoms if not is_spacer(a)]
+    return bool(inner) and all(
+        a.isalnum() or a == "," or a in _GREEK for a in inner)
+
+
+def _apply_functions(atoms):
+    """Rewrite `f ( x )` as "f of x".
+
+    Symbol by symbol a function call comes out as "f open bracket x close
+    bracket", which is punctuation where the reader is listening for a function.
+    """
+    out, index = [], 0
+    while index < len(atoms):
+        name = fold_letters(atoms[index].strip())
+        # FUNCTION APPLICATION, where the renderer wrote one, sits in between,
+        # as do the primes of a derivative: f'(x) is still f of x.
+        opener, primes = index + 1, []
+        while opener < len(atoms) and (is_spacer(atoms[opener])
+                                       or atoms[opener].strip() in _PRIMES):
+            if not is_spacer(atoms[opener]):
+                primes.append(atoms[opener])
+            opener += 1
+        named = (len(name) == 1 and name.isalpha()) or name.lower() in _FUNCTIONS
+        if named and opener < len(atoms) and atoms[opener].strip() in _OPEN:
+            close = _closing_bracket(atoms, opener)
+            if close is not None and _is_argument(atoms[opener + 1:close]):
+                out.append(name)
+                out.extend(primes)
+                out.append("of")
+                out.extend(atoms[opener + 1:close])
+                index = close + 1
+                continue
+        out.append(atoms[index])
+        index += 1
+    return out
+
+
 def _render_flat(atoms):
     """Render one level's symbols: merge digits into numbers, name operators."""
     parts, number = [], ""
-    for atom in atoms:
-        atom = fold_letters(atom.strip())
-        if atom.isdigit():
+    for atom in _apply_functions(atoms):
+        spacer = is_spacer(atom)
+        atom = atom.strip() if spacer else fold_letters(atom.strip())
+        if not spacer and atom.isdigit():
             number += atom
             continue
         if number:
             parts.append(number)
             number = ""
-        parts.append(_OPERATORS.get(atom, atom))
+        parts.append(_INVISIBLE_OPS.get(atom, "") if spacer
+                     else _OPERATORS.get(atom, atom))
     if number:
         parts.append(number)
     text = " ".join(p for p in parts if p)
@@ -207,20 +313,25 @@ def render(atoms, levels, rects=None):
 
 
 def index_leaves(leaves):
-    """Pre-strip leaf names once, so matching many equations stays cheap."""
-    return [name.strip() for name, _ in leaves]
+    """Reduce the leaves to their glyphs once, so matching equations stays cheap.
+
+    An element with no name draws nothing - a spacing span, a wrapper - and is
+    never a symbol, so dropping it keeps the two sequences aligned. Returns the
+    names and their rectangles as two parallel lists.
+    """
+    kept = [(name.strip(), rect) for name, rect in leaves if name.strip()]
+    return [name for name, _ in kept], [rect for _, rect in kept]
 
 
-def match_run(atoms, leaves, names=None):
-    """Find this symbol sequence among the page's text leaves; return its rects.
+def match_run(atoms, glyphs):
+    """Find this symbol sequence among the page's glyphs; return its rects.
 
     Matching the run's own sequence avoids having to align the whole document
     against the captured text. Where an identical equation appears more than
     once, every copy is rendered the same way, so the first match is as good as
     any other.
     """
-    if names is None:
-        names = index_leaves(leaves)
+    names, rects = glyphs
     wanted = [a.strip() for a in atoms]
     width = len(wanted)
     if not width or width > len(names):
@@ -234,12 +345,52 @@ def match_run(atoms, leaves, names=None):
         if name != head:
             continue
         if names[start:start + width] == wanted:
-            return [leaves[start + offset][1] for offset in range(width)]
+            return rects[start:start + width]
     return None
 
 
-def speak_run(atoms, leaves, names=None):
+def _nearest(values, index, step):
+    """The closest entry to one side of `index` that has been filled in."""
+    position = index + step
+    while 0 <= position < len(values):
+        if values[position] is not None:
+            return values[position]
+        position += step
+    return None
+
+
+def _restore_spacers(atoms, levels, rects):
+    """Put the invisible operators back among the symbols that were measured.
+
+    They are absent from the layout, so each takes the level its neighbours
+    agree on - staying up inside an exponent such as x to the power of 2y - and
+    otherwise drops to the baseline, where the times in 5x belongs.
+    """
+    full_levels, full_rects, cursor = [], [], 0
+    for atom in atoms:
+        if is_spacer(atom):
+            full_levels.append(None)
+            full_rects.append(None)
+        else:
+            full_levels.append(levels[cursor])
+            full_rects.append(rects[cursor] if rects else None)
+            cursor += 1
+    for index, level in enumerate(full_levels):
+        if level is not None:
+            continue
+        before = _nearest(full_levels, index, -1)
+        after = _nearest(full_levels, index, 1)
+        full_levels[index] = before if before == after else "base"
+        full_rects[index] = (_nearest(full_rects, index, -1)
+                             or _nearest(full_rects, index, 1))
+    return full_levels, (full_rects if rects else None)
+
+
+def speak_run(atoms, glyphs=None):
     """Best-effort spoken form of one equation."""
-    rects = match_run(atoms, leaves, names) if leaves else None
-    levels = classify(rects) if rects else ["base"] * len(atoms)
-    return render(atoms, levels, rects)
+    visible = [a for a in atoms if not is_spacer(a)]
+    if not visible:
+        return ""
+    rects = match_run(visible, glyphs) if glyphs and glyphs[0] else None
+    levels = classify(rects) if rects else ["base"] * len(visible)
+    return render(atoms, *_restore_spacers(atoms, levels, rects))

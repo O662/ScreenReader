@@ -175,11 +175,10 @@ class TextCapture:
         if not runs or element is None:
             return text
 
-        leaves = self._text_leaves(element)
-        names = mathspeak.index_leaves(leaves)
+        glyphs = mathspeak.index_leaves(self._text_leaves(element))
         # Rewrite back to front so earlier indices stay valid.
         for start, stop in reversed(runs):
-            spoken = mathspeak.speak_run(lines[start:stop], leaves, names)
+            spoken = mathspeak.speak_run(lines[start:stop], glyphs)
             if spoken:
                 lines[start:stop] = [spoken]
         return "\n".join(lines)
